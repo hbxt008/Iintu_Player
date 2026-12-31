@@ -3,6 +3,7 @@ import os
 import json
 import re 
 import logging
+import subprocess
 import pythonosc.udp_client
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ QListWidget {background-color: #3c3c3c; color: #f0f0f0; border: 1px solid #50505
 QListWidget::item:hover {background-color: #555555;}
 
 """
-CURRENT_VERSION = "v2.8.1"
+CURRENT_VERSION = "v2.8.2"
 
 # ---------------------------------------------------------------------------
 # Key → semitone map (relative to C)
@@ -236,15 +237,40 @@ class ImageDisplayLabel(QLabel):
         self.setMinimumSize(1, 1)
         self.setStyleSheet("background-color: #3c3c3c; border: 1px solid #505050;")
         self._original_pixmap = QPixmap()
+        self._image_path = None
 
-    def setOriginalPixmap(self, pixmap: QPixmap):
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_context_menu)
+        self._context_menu = QMenu(self)
+        self._open_in_paint_action = QAction("用画图打开", self)
+        self._open_in_paint_action.triggered.connect(self._open_in_paint)
+        self._context_menu.addAction(self._open_in_paint_action)
+
+    def setOriginalPixmap(self, pixmap: QPixmap, image_path: str | None = None):
         self._original_pixmap = pixmap
+        self._image_path = image_path if (not self._original_pixmap.isNull() and image_path) else None
         if not self._original_pixmap.isNull():
             super().setText("")
             self._scale_pixmap()
         else:
             super().setPixmap(QPixmap())
             super().setText("无图片")
+
+    def _show_context_menu(self, pos):
+        self._open_in_paint_action.setEnabled(bool(self._image_path) and os.path.isfile(self._image_path))
+        self._context_menu.exec(self.mapToGlobal(pos))
+
+    def _open_in_paint(self):
+        """在 Windows 自带画图中打开当前显示的乐谱图片"""
+        if not self._image_path or not os.path.isfile(self._image_path):
+            return
+        try:
+            subprocess.Popen(["mspaint.exe", os.path.normpath(self._image_path)])
+        except OSError as e:
+            QMessageBox.warning(
+                self, "无法打开画图",
+                f"无法启动 Windows 画图：\n{e}"
+            )
 
     def _scale_pixmap(self):
         if self._original_pixmap.isNull(): return
@@ -341,7 +367,7 @@ class AudioPlayer(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("音图播放器")
+        self.setWindowTitle("音图播放器v2.8.2")
         from PyQt6.QtGui import QIcon
         # 获取运行时路径（兼容源码运行 / PyInstaller / Nuitka 打包）
         def resource_path(relative_path):
@@ -861,7 +887,7 @@ class AudioPlayer(QMainWindow):
             
             pixmap = QPixmap(image_path)
             if not pixmap.isNull():
-                self.image_label.setOriginalPixmap(pixmap)
+                self.image_label.setOriginalPixmap(pixmap, image_path)
             else:
                 self.image_label.setOriginalPixmap(QPixmap())
 
@@ -948,7 +974,7 @@ class AudioPlayer(QMainWindow):
             zero_ms_path = self.image_timeline[0]['full_path']
             
             pixmap = QPixmap(zero_ms_path)
-            self.image_label.setOriginalPixmap(pixmap)
+            self.image_label.setOriginalPixmap(pixmap, zero_ms_path)
             _send_transpose_for_image(zero_ms_path)
         else:
             self.image_label.setOriginalPixmap(QPixmap())
